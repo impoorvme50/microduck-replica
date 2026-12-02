@@ -787,3 +787,8 @@ main { flex: 1; width: 100%; min-width: 0; padding: 24px; margin: 0 auto; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.colab-environment { margin-bottom: 20px; padding: 18px; }
+.colab-environment .environment-hero { padding: 0; }
+.colab-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+.colab-controls select { margin-left: 4px; padding: 6px 9px; font: inherit; }

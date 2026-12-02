@@ -16,9 +16,53 @@ export function Models({state,onSelect,onNew}) {
   return html`<div class="page-enter"><div class="page-heading"><div><h1>模型与成果<span class="title-dot">.</span></h1><p>找到一次练习的成果，再决定继续训练、评估或导出。</p></div><${Badge}>${models.length} 个检查点<//></div>${!models.length?html`<section class="panel"><${Empty} icon="box" title="这里将收藏小鸭子的进步" action=${html`<button class="btn primary" onClick=${()=>onNew()}>开始一次训练<${Icon} name="arrow"/></button>`}>正式训练保存检查点后，可以在这里找到它们。<//></section>`:html`<div class="model-grid">${models.map(c=>html`<article class="panel model-card"><div class="model-cover"><${Icon} name="box" size=${48}/><span class="model-cover-step">${formatNumber(c.iteration,0)}<small>ITERATIONS</small></span><${Badge} tone=${c.run.mode==='demo'?'amber':'neutral'}>${c.run.mode==='demo'?'演示记录':'仿真模型'}<//></div><div class="model-card-content"><h3>${c.run.name}</h3><p>第 ${c.iteration} 轮 · ${recipeTitle(c.run,state.recipes)}</p>${c.run.skill&&html`<p class="model-skill-summary">${skillSummary(c.run.skill)}</p>`}<div class="model-evidence"><span><${Icon} name=${c.video_url?'check':'clock'} size=${14}/>${c.video_url?(c.run.mode==='demo'?'有演示回放':'已有评估回放'):'尚未评估'}</span><span>真机验证未记录</span></div><button class="btn full" onClick=${()=>onSelect(c.run.id)}>查看实验与成果<${Icon} name="arrow" size=${15}/></button></div></article>`)}</div>`}</div>`;
 }
 
+function ColabEnvironment({enabled}) {
+  const [status,setStatus]=useState(null),[gpu,setGpu]=useState('T4'),[error,setError]=useState(''),[pending,setPending]=useState(false);
+  useEffect(()=>{
+    if(!enabled)return;
+    let active=true,timer;
+    const poll=async()=>{
+      try {
+        const next=await request('/api/colab');
+        if(active)setStatus(next);
+      } catch(e) {
+        if(active)setError(e.message);
+      } finally {
+        if(active)timer=setTimeout(poll,2000);
+      }
+    };
+    poll();
+    return()=>{active=false;clearTimeout(timer);};
+  },[enabled]);
+  if(!enabled)return null;
+  const inProgress=['connecting','releasing'].includes(status?.phase);
+  const connected=status?.phase==='ready';
+  async function change(body){
+    setPending(true);
+    setError('');
+    try{setStatus(await request('/api/colab',{method:'POST',body}));}
+    catch(e){setError(e.message);}
+    finally{setPending(false);}
+  }
+  return html`<section class="panel colab-environment">
+    <div class="environment-hero"><span class="environment-icon"><${Icon} name="chip" size=${30}/></span>
+      <div><h2>Google Colab</h2>
+      <p role="status">${status?.detail||'使用当前 Google 账号的 Colab 计算单元。连接后可直接在工作台新建训练。'}</p>
+      ${status?.gpu&&html`<${Badge} tone=${connected?'green':'amber'}>${status.gpu}<//>`}
+      ${error&&html`<p class="error-copy" role="alert">${error}</p>`}</div>
+    </div>
+    <div class="colab-controls">
+      ${!connected&&html`<label>GPU <select value=${gpu} disabled=${pending||inProgress} onChange=${e=>setGpu(e.target.value)}>
+        ${(status?.accelerators||['T4']).map(name=>html`<option value=${name}>${name}</option>`)}
+      </select></label><button class="btn primary" disabled=${!status||pending||inProgress} onClick=${()=>change({gpu})}>${status?.phase==='connecting'?'正在连接…':status?.phase==='error'?'重新连接 Colab':'连接 Colab'}</button>`}
+      ${(connected||status?.phase==='error')&&html`<button class="btn" disabled=${pending||inProgress} onClick=${()=>{if(window.confirm('释放 Colab 后，云端临时文件和未下载的检查点会丢失。确认释放？'))change({release:true});}}>释放 Colab GPU</button>`}
+    </div>
+  </section>`;
+}
+
 export function Environment({state,onRefresh,busy}) {
   const env=state.environment||{},gpu=env.gpu;
-  return html`<div class="page-enter"><div class="page-heading"><div><h1>计算环境<span class="title-dot">.</span></h1><p>训练在这里运行，浏览器负责查看和控制。</p></div><button class="btn" onClick=${onRefresh} disabled=${busy}><${Icon} name="refresh"/>重新检测</button></div><div class="environment-grid"><section class="panel environment-main"><div class="environment-hero"><span class="environment-icon"><${Icon} name="chip" size=${35}/></span><div><${Badge} tone=${state.mode==='demo'?'amber':env.ready?'green':'red'}>${state.mode==='demo'?'演示环境':env.ready?'训练环境就绪':'需要准备训练环境'}<//><h2>${state.mode==='demo'?'先把流程走一遍':typeof gpu==='string'?gpu:gpu?.name||'Linux GPU 训练环境'}</h2><p>${state.mode==='demo'?'无需显卡，体验任务创建、暂停、继续和导出。':'使用现有 HD1910 训练工程与冻结依赖。'}</p></div></div><div class="environment-checks">${(env.checks||[]).map(c=>html`<div><span class=${'check-icon '+(c.ok?'ok':'not-ok')}><${Icon} name=${c.ok?'check':'info'} size=${17}/></span><span><b>${c.name}</b><small>${c.detail}</small></span><${Badge} tone=${c.ok?'green':'neutral'}>${c.ok?'已就绪':'待准备'}<//></div>`)}</div><dl class="environment-meta"><div><dt>训练工程</dt><dd>${env.training_root||'../training'}</dd></div><div><dt>暂停能力</dt><dd>${env.pause_supported?'支持暂停与继续':'当前环境不支持原地暂停'}</dd></div></dl></section><aside class="panel environment-help"><h2>在你的云电脑上运行</h2><p>将仓库下载到已准备好的 Linux GPU 环境，先安装训练依赖，再启动训练台。</p><pre>${['cd software/training','uv sync --frozen --python 3.12','cd ../training-studio','../training/.venv/bin/python run.py'].join(String.fromCharCode(10))}</pre><p>通过 SSH 转发端口后，在本机浏览器打开训练台：</p><pre>ssh -L 8093:127.0.0.1:8093 用户@云电脑</pre><a class="btn full" href="https://github.com/fanhao375/microduck-replica" target="_blank" rel="noopener noreferrer"><${Icon} name="file"/>项目与训练说明</a><div class="notice compact amber"><${Icon} name="info" size=${16}/><span>暂停训练不会释放显存，也不会自动关闭云电脑或停止平台计费。</span></div></aside></div></div>`;
+  return html`<div class="page-enter"><div class="page-heading"><div><h1>计算环境<span class="title-dot">.</span></h1><p>训练在这里运行，浏览器负责查看和控制。</p></div><button class="btn" onClick=${onRefresh} disabled=${busy}><${Icon} name="refresh"/>重新检测</button></div><${ColabEnvironment} enabled=${state.colab_enabled}/><div class="environment-grid"><section class="panel environment-main"><div class="environment-hero"><span class="environment-icon"><${Icon} name="chip" size=${35}/></span><div><${Badge} tone=${state.mode==='demo'?'amber':env.ready?'green':'red'}>${state.mode==='demo'?'演示环境':env.ready?'训练环境就绪':'需要准备训练环境'}<//><h2>${state.mode==='demo'?'先把流程走一遍':typeof gpu==='string'?gpu:gpu?.name||'Linux GPU 训练环境'}</h2><p>${state.mode==='demo'?'无需显卡，体验任务创建、暂停、继续和导出。':'使用现有 HD1910 训练工程与冻结依赖。'}</p></div></div><div class="environment-checks">${(env.checks||[]).map(c=>html`<div><span class=${'check-icon '+(c.ok?'ok':'not-ok')}><${Icon} name=${c.ok?'check':'info'} size=${17}/></span><span><b>${c.name}</b><small>${c.detail}</small></span><${Badge} tone=${c.ok?'green':'neutral'}>${c.ok?'已就绪':'待准备'}<//></div>`)}</div><dl class="environment-meta"><div><dt>训练工程</dt><dd>${env.training_root||'../training'}</dd></div><div><dt>暂停能力</dt><dd>${env.pause_supported?'支持暂停与继续':'当前环境不支持原地暂停'}</dd></div></dl></section><aside class="panel environment-help"><h2>在你的云电脑上运行</h2><p>将仓库下载到已准备好的 Linux GPU 环境，先安装训练依赖，再启动训练台。</p><pre>${['cd software/training','uv sync --frozen --python 3.12','cd ../training-studio','../training/.venv/bin/python run.py'].join(String.fromCharCode(10))}</pre><p>通过 SSH 转发端口后，在本机浏览器打开训练台：</p><pre>ssh -L 8093:127.0.0.1:8093 用户@云电脑</pre><a class="btn full" href="https://github.com/fanhao375/microduck-replica" target="_blank" rel="noopener noreferrer"><${Icon} name="file"/>项目与训练说明</a><div class="notice compact amber"><${Icon} name="info" size=${16}/><span>暂停训练不会释放显存，也不会自动关闭云电脑或停止平台计费。</span></div></aside></div></div>`;
 }
 
 export function Compare({state,initial,onClose}) {
