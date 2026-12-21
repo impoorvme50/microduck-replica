@@ -236,6 +236,8 @@ class ImuBackend:
                 and bus.get("homed") is True and isinstance(error, (int, float)) and not isinstance(error, bool)
                 and math.isfinite(error) and 0 <= error <= 5)
         age = native.get("imu_age_ms")
+        if age is None and source == "bus":
+            age = native.get("imu_age_upper_bound_ms")
         reason = None
         if not available:
             reason = "当前不能在 HOME 原地采安装方向：先读取安装方向或进入初次标定模式"

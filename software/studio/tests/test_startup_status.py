@@ -199,10 +199,12 @@ class StartupObservationsTest(unittest.TestCase):
         self.assertIsNotNone(view["rows"][0]["deg"])
 
     def test_api_version_matches_native_observation_contract(self):
-        self.assertEqual(API_VERSION, 42)
+        self.assertEqual(API_VERSION, 43)
         for build in ("0791fcd-feetech-qinmo-control.45", "0791fcd-feetech-qinmo-control.46",
-                      "0791fcd-feetech-qinmo-control.47"):
+                      "0791fcd-feetech-qinmo-control.47", "replica-imu-verify-control.48"):
             self.assertIn(build, KNOWN_BUILDS)
+        self.rd._check_build({"build": "replica-imu-verify-control.48"})
+        self.assertFalse(getattr(self.rd, "_warned_build", False))
 
 
 class StartupCopyTest(unittest.TestCase):

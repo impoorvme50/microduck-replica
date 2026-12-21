@@ -4,10 +4,12 @@ import hashlib
 import json
 import re
 import tempfile
+from contextlib import contextmanager
 import threading
 import unittest
 from pathlib import Path
 
+from training_studio.colab import ColabBridge
 from training_studio.config import StudioError
 from training_studio.server import create_server, safe_file
 from training_studio.service import StudioService
@@ -92,6 +94,49 @@ class HttpTests(unittest.TestCase):
         self.assertEqual((status, body), (206, b"training"))
         self.assertEqual(headers["Content-Range"], "bytes 0-7/15")
         self.assertEqual(self.request("GET", "/api/artifacts/missing/foo.zip", headers={"X-Studio-Token": ""})[0], 401)
+
+    def test_colab_routes_to_selected_backend_and_preserves_request_checks(self):
+        bridge = ColabBridge(self.root)
+        with self.assertRaises(StudioError):
+            create_server(self.service, "0.0.0.0", 0, token="secret-token", colab=bridge)
+
+        original_port = self.port
+
+        @contextmanager
+        def forward(method, path, payload=None, byte_range=None):
+            connection = http.client.HTTPConnection("127.0.0.1", original_port, timeout=3)
+            headers = {"X-Studio-Token": "secret-token"}
+            if byte_range:
+                headers["Range"] = byte_range
+            if payload is not None:
+                headers["Content-Type"] = "application/json"
+            try:
+                connection.request(method, path, json.dumps(payload) if payload is not None else None, headers)
+                yield connection.getresponse()
+            finally:
+                connection.close()
+
+        bridge.forward = forward
+        proxy = create_server(self.service, port=0, web_root=self.web, shared_root=self.shared,
+                              token="secret-token", colab=bridge)
+        thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+        thread.start()
+        self.port = proxy.server_address[1]
+        try:
+            self.assertEqual(json.loads(self.request("GET", "/api/colab")[1])["phase"], "idle")
+            bridge.selected = True
+            state = json.loads(self.request("GET", "/api/state")[1])
+            self.assertEqual(state["execution_backend"], "colab")
+            self.assertEqual(self.request("POST", "/api/runs", {}, {"X-Studio-Backend": "local"})[0], 409)
+            self.assertEqual(self.request("POST", "/api/colab", {"gpu": "G4"}, {"Origin": "https://elsewhere.example"})[0], 403)
+            self.assertEqual(self.request("POST", "/api/colab", {"gpu": "invalid"})[0], 400)
+            result, _, _ = self.request("POST", "/api/runs", {"kind": "smoke"}, {"X-Studio-Backend": "colab"})
+            self.assertEqual(result, 201)
+        finally:
+            proxy.shutdown()
+            proxy.server_close()
+            bridge.shutdown()
+            thread.join()
 
     def test_invalid_profile_returns_json_instead_of_dropped_connection(self):
         status, body, _ = self.request("POST", "/api/runs", {"profile": {"schema": "microduck-studio-duck-profile/v1", "duck": {"label": 10 ** 1000}}})

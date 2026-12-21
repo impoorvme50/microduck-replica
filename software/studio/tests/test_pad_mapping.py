@@ -171,3 +171,49 @@ class MappingTest(unittest.TestCase):
             manager.handle({'action':'confirm_axis'},'a')
         saved=manager.handle({'action':'save','name':'edited'},'a')['profile']['bindings']
         self.assertEqual([saved[r]['code'] for r in ('select','start','lx','ly')],[315,314,1,0])
+    def test_transient_padd_outage_error_clears_on_recovery_without_erasing_session_errors(self):
+        import tempfile
+        from studio.pad_mapping import MappingClient
+        n=Native();down=True;original=n.call
+        def flaky(request):
+            if down: raise MappingError('暂时连不上手柄映射服务；请确认已安装配套新版 padd，然后重试')
+            return original(request)
+        n.call=flaky;manager=PadMapping(n)
+        manager.poll(force=True)
+        self.assertFalse(manager.snapshot()['available'])
+        self.assertIn('暂时连不上',manager.snapshot()['error'])
+        down=False;manager.poll(force=True)
+        self.assertTrue(manager.snapshot()['available'])
+        self.assertIsNone(manager.snapshot()['error'])
+        # 显式 handle(status/begin) 在断连期间报错后恢复同样自动清除
+        down=True
+        with self.assertRaises(MappingError): manager.handle({'action':'status'},'a')
+        self.assertFalse(manager.snapshot('a')['available'])
+        self.assertIn('暂时连不上',manager.snapshot('a')['error'])
+        down=False;manager.poll(force=True)
+        self.assertTrue(manager.snapshot('a')['available'])
+        self.assertIsNone(manager.snapshot('a')['error'])
+        # MappingClient 连不存在 socket 抛 MappingUnavailable 时 handle('begin') 断连错误恢复后亦清除
+        with tempfile.TemporaryDirectory() as d:
+            offline=PadMapping(MappingClient('unix:'+d+'/missing.sock'))
+            with self.assertRaises(MappingError): offline.handle({'action':'begin'},'a')
+            self.assertIn('暂时连不上',offline.snapshot('a')['error'])
+            offline.client=n;offline.poll(force=True)
+            self.assertTrue(offline.snapshot('a')['available'])
+            self.assertIsNone(offline.snapshot('a')['error'])
+        # 会话内业务报错、preview 拒绝与拔柄提示在后续正常 poll 后必须保留
+        n2=Native();orig2=n2.call
+        def reject_preview(req):
+            if req['op']=='preview': raise MappingError('预览被拒绝')
+            return orig2(req)
+        n2.call=reject_preview;pm2=PadMapping(n2);pm2.handle({'action':'begin'},'p')
+        pm2.handle({'action':'learn','role':'south'},'p')
+        n2.event(1,305,1);pm2.poll(force=True);pm2.poll(force=True)
+        self.assertTrue(pm2.snapshot('p')['available'])
+        self.assertEqual(pm2.snapshot('p')['error'],'预览被拒绝')
+        self.learn_key('south',305);self.learn_key('east',305)
+        self.mapping.poll(force=True)
+        self.assertIn('已用于',self.mapping.snapshot('page-a')['error'])
+        self.native.status['device']=None;self.mapping.poll(force=True)
+        self.mapping.poll(force=True)
+        self.assertIn('断开',self.mapping.snapshot('page-a')['error'])

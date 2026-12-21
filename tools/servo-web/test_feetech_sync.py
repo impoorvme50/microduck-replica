@@ -74,6 +74,14 @@ class SyncReadTests(unittest.TestCase):
         with self.assertRaises(BusError):
             bus.read(23, 56, 2)
 
+    def test_short_length_frames_are_rejected_without_crashing_or_eating_next_header(self):
+        for bad in (b'\xff\xff\x17\x00', b'\xff\xff\x17\x01', b'\xff\xff\x18\x01\x73'):
+            with self.subTest(bad=bad.hex()):
+                bus = FeetechBus(None, ser=ReplySerial(bad + reply(24, b'\x24\x08')))
+                self.assertEqual(bus.sync_read([23, 24], 56, 2), {23: None, 24: (0, b'\x24\x08')})
+                self.assertEqual(bus.stats['bad_length'], 1)
+                self.assertEqual(bus.stats['rx_ok'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

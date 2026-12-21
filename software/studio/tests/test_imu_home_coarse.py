@@ -48,6 +48,23 @@ class HomeCoarseTest(unittest.TestCase):
         self.assertTrue(state['needs_unload'])
         switch.assert_not_called()
 
+    def test_bus_imu_age_upper_bound_when_exact_age_unavailable(self):
+        backend = self.home()
+        bus = backend.rd.bus.value
+        for exact, upper, joints_fresh, allowed in (
+            (None, 30, True, True),
+            (None, 251, True, False),
+            (None, None, True, False),
+            (None, True, True, False),
+            (500, 30, True, False),
+            (None, 30, False, False),
+        ):
+            with self.subTest(exact=exact, upper=upper, joints_fresh=joints_fresh):
+                bus["native"].update(imu_age_ms=exact, imu_age_upper_bound_ms=upper)
+                bus["all_joints_fresh"] = joints_fresh
+                status = backend.view()["coarse_sampling"]
+                self.assertEqual(status["reason"] is None, allowed)
+
     def test_home_still_forward_solve_without_mode_switch_or_actuator_rpc(self):
         b = self.home()
         original = copy.deepcopy(b.rd.calib.value)

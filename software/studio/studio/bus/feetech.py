@@ -90,7 +90,7 @@ class FeetechBus:
         self.trace = None
         self.trace_skip = {SYNC_READ, SYNC_WRITE}
         self._last = (None, None)
-        self.stats = {"tx": 0, "rx_ok": 0, "timeout": 0, "bad_checksum": 0, "bad_id": 0}
+        self.stats = {"tx": 0, "rx_ok": 0, "timeout": 0, "bad_checksum": 0, "bad_id": 0, "bad_length": 0}
         # 逐颗：{id: {"asked", "ok", "missed", "alarm", "streak", "max_streak"}}。
         # 校验错的帧里 ID 不可信，只记在总线级 stats 里
         self.per_id = {}
@@ -155,6 +155,9 @@ class FeetechBus:
             self.stats["timeout"] += 1
             raise BusTimeout(f"{who} 应答断在 ID/长度（收到 ff ff {hexs(rest)}）")
         sid, length = rest[0], rest[1]
+        if length < 2:
+            self.stats["bad_length"] += 1
+            raise BusError(f"{who} 应答长度非法：{length}（ff ff {hexs(rest)}）")
         body = self.ser.read(length)
         if len(body) < length:
             self.stats["timeout"] += 1

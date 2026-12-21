@@ -76,7 +76,7 @@ class FakeBus:
         self.offset = {i: 0 for i in ids}
         self.locked = {i: 1 for i in ids}   # 出厂锁着
         self.regs = {}                      # 其它寄存器随便写随便读，(id, 地址) -> 值
-        self.stats = {"tx": 0, "rx_ok": 0, "timeout": 0, "bad_checksum": 0, "bad_id": 0}
+        self.stats = {"tx": 0, "rx_ok": 0, "timeout": 0, "bad_checksum": 0, "bad_id": 0, "bad_length": 0}
         self.imu200 = None                  # 模拟 IMU 时挂一个 imu_bus.FakeImu200，答 ID 200
         self._t = time.monotonic()
 

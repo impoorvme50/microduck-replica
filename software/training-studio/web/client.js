@@ -1,6 +1,7 @@
 export function token() { return sessionStorage.getItem('microduck-training-token')||''; }
-export async function request(path, {method='GET',body,blob=false,signal}={}) {
+export async function request(path, {method='GET',body,blob=false,signal,backend}={}) {
   const headers={'Accept':blob?'*/*':'application/json'};
+  if(backend) headers['X-Studio-Backend']=backend;
   if(token()) headers['X-Studio-Token']=token();
   if(body!==undefined) headers['Content-Type']='application/json';
   const response=await fetch(path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal,cache:'no-store'});

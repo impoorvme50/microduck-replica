@@ -10,8 +10,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+from training_studio.colab import ColabBridge  # noqa: E402
 from training_studio.config import StudioError  # noqa: E402
-from training_studio.server import create_server  # noqa: E402
+from training_studio.server import create_server, is_loopback  # noqa: E402
 from training_studio.service import StudioService  # noqa: E402
 
 
@@ -23,15 +24,20 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=HERE / "state")
     parser.add_argument("--training-root", type=Path, default=HERE.parent / "training")
     parser.add_argument("--token", default=os.environ.get("STUDIO_ACCESS_TOKEN"), help="非回环监听必填；API 使用 X-Studio-Token")
+    parser.add_argument("--colab", action="store_true", help="在本机演示台启用已授权的 Google Colab CLI")
     parser.add_argument("--open", action="store_true", help="在浏览器中打开界面")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("端口必须在 0–65535 之间")
+    if args.colab and (not args.demo or not is_loopback(args.host)):
+        parser.error("--colab 仅支持回环地址上的本机工作台（--demo）。")
+    bridge = None
     service = None
     server = None
     try:
         service = StudioService(args.state_dir, args.training_root, demo=args.demo)
-        server = create_server(service, args.host, args.port, token=args.token)
+        bridge = ColabBridge(args.state_dir) if args.colab else None
+        server = create_server(service, args.host, args.port, token=args.token, colab=bridge)
         url_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
         url = f"http://{url_host}:{server.server_address[1]}"
         print(f"Microduck Training Studio · {'DEMO 合成演示' if args.demo else '真实训练'} · {url}", flush=True)
@@ -54,6 +60,8 @@ def main():
     finally:
         if server:
             server.server_close()
+        if bridge:
+            bridge.shutdown()
         if service:
             service.shutdown()
 

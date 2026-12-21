@@ -21,6 +21,10 @@ class MappingError(ValueError):
     pass
 
 
+class MappingUnavailable(MappingError):
+    pass
+
+
 class MappingClient:
     def __init__(self, address='unix:/run/padd/mapping.sock', timeout=.8):
         self.address, self.timeout = address, timeout
@@ -33,8 +37,12 @@ class MappingClient:
                 connection = socket.create_connection((host,int(port)),self.timeout)
             else:
                 connection = socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-                connection.settimeout(self.timeout)
-                connection.connect(self.address.removeprefix('unix:'))
+                try:
+                    connection.settimeout(self.timeout)
+                    connection.connect(self.address.removeprefix('unix:'))
+                except BaseException:
+                    connection.close()
+                    raise
             with connection:
                 payload=json.dumps(request,separators=(',',':'),allow_nan=False).encode()+b'\n'
                 if len(payload)>16384: raise MappingError('映射配置过大')
@@ -52,12 +60,12 @@ class MappingClient:
         except MappingError:
             raise
         except (OSError,ValueError,AttributeError,RecursionError):
-            raise MappingError('暂时连不上手柄映射服务；请确认已安装配套新版 padd，然后重试') from None
+            raise MappingUnavailable('暂时连不上手柄映射服务；请确认已安装配套新版 padd，然后重试') from None
         if not isinstance(result,dict) or result.get('version')!=1:
-            raise MappingError('手柄程序尚未支持这版映射功能，请更新配套 padd')
+            raise MappingUnavailable('手柄程序尚未支持这版映射功能，请更新配套 padd')
         if result.get('ok') is not True:
             raise MappingError(str(result.get('error') or '手柄程序拒绝了本次操作')[:300])
-        if not isinstance(result.get('status'),dict): raise MappingError('手柄映射状态不完整，请重试')
+        if not isinstance(result.get('status'),dict): raise MappingUnavailable('手柄映射状态不完整，请重试')
         return result
 
 
@@ -68,6 +76,7 @@ class PadMapping:
         self._state, self._at, self._next = {}, None, 0.
         self._owner, self._token, self._device = None, None, None
         self._draft, self._capture, self._error, self._message = {}, None, None, None
+        self._conn_error = False
         self._available = False
         self._closing = False
         self._starting = False
@@ -93,21 +102,23 @@ class PadMapping:
                     'output_blocked':self._starting or self._uncertain or self._owner is not None or status.get('output_blocked') is True}
 
     def _rpc(self, op, **values):
-        if self.client is None: raise MappingError('尚未配置手柄映射服务')
+        if self.client is None: raise MappingUnavailable('尚未配置手柄映射服务')
         result=self.client.call({'op':op,**values})
         if result.get('ok') is not True or result.get('version')!=1 or not isinstance(result.get('status'),dict):
-            raise MappingError('手柄映射服务接口不匹配，请更新配套 padd')
+            raise MappingUnavailable('手柄映射服务接口不匹配，请更新配套 padd')
         return result
 
     def _receive(self, result):
         with self._lk:
             self._state=copy.deepcopy(result['status']); self._at=self.clock(); self._available=True
+            if self._conn_error:
+                self._error=None; self._conn_error=False
             if type(self._state.get('output_blocked')) is bool:self._uncertain=False
             if self._owner is not None:
                 current=(self._state.get('device') or {}).get('id')
                 if current!=self._device:
                     self._owner=self._token=None
-                    self._capture=None; self._error='手柄已断开或切换，请取消后重新开始映射'
+                    self._capture=None; self._error='手柄已断开或切换，请取消后重新开始映射'; self._conn_error=False
                 elif self._state.get('session') is None or self._state['session'].get('phase')!='learning':
                     self._owner=self._token=None; self._capture=None
                     self._message='映射会话已结束；所有按键松开、摇杆回中后恢复控制'
@@ -115,15 +126,20 @@ class PadMapping:
     def poll(self, force=False):
         if self._closing or self.client is None or (not force and self.clock()<self._next): return
         if not self._io.acquire(blocking=False): return
+        stage='status'
         try:
             self._next=self.clock()+.2
             self._receive(self._rpc('status'))
             with self._lk: changed=self._learn()
-            if changed: self._preview()
+            if changed:
+                stage='preview'
+                self._preview()
         except MappingError as error:
             with self._lk:
-                self._available=False; self._error=str(error); self._capture=None
-            self._next=self.clock()+3
+                is_conn=isinstance(error,MappingUnavailable) or stage=='status'
+                if is_conn: self._available=False
+                self._error=str(error); self._conn_error=is_conn; self._capture=None
+            self._next=self.clock()+(3 if is_conn else .2)
         finally: self._io.release()
 
     def _owner_check(self, conn):
@@ -143,7 +159,7 @@ class PadMapping:
                  'axis' in (previous['kind'],binding['kind']))
             if other!=role and same:
                 raise MappingError(f'这个输入已用于 {LABEL[other]}，请先重录或清除原绑定')
-        self._draft[role]=binding; self._capture=None; self._error=None
+        self._draft[role]=binding; self._capture=None; self._error=None; self._conn_error=False
         self._message=f'{LABEL[role]} 已识别，可继续选择下一项'
 
     def _learn(self):
@@ -153,7 +169,7 @@ class PadMapping:
         events=[e for e in raw.get('events',[]) if isinstance(e,dict) and type(e.get('seq')) is int and e['seq']>c['cursor']]
         if (any(e.get('kind')==0 and e.get('code')==3 for e in events)
                 or (events and min(e['seq'] for e in events)>c['cursor']+1)):
-            c['state']='error'; self._error='原始输入有中断，请先松开手柄，再重新学习这一项';return False
+            c['state']='error'; self._error='原始输入有中断，请先松开手柄，再重新学习这一项'; self._conn_error=False; return False
         c['cursor']=max(c['cursor'],raw.get('seq',c['cursor']))
         axes={a['code']:a for a in (self._state.get('device') or {}).get('axes',[])}
         buttons={a['code'] for a in (self._state.get('device') or {}).get('buttons',[])}
@@ -182,7 +198,7 @@ class PadMapping:
                         c.update(code=code,invert=value<baseline,state='sweeping')
             return False
         except MappingError as error:
-            self._error=str(error); c['state']='error'; return False
+            self._error=str(error); self._conn_error=False; c['state']='error'; return False
 
     def _confirm_axis(self):
         c=self._capture
@@ -225,7 +241,7 @@ class PadMapping:
                     with self._lk:
                         self._owner,self._token,self._device=conn,r['token'],device_id
                         self._draft=copy.deepcopy((r['status'].get('profile') or {}).get('bindings',{}))
-                        self._capture=self._error=None; self._message='手柄动作输出已暂停；先松开所有按键，摇杆回中'
+                        self._capture=self._error=None; self._conn_error=False; self._message='手柄动作输出已暂停；先松开所有按键，摇杆回中'
                 else:
                     with self._lk:
                         if action=='cancel' and self._owner==conn:
@@ -260,7 +276,7 @@ class PadMapping:
                             self._owner_check(conn)
                             role=args.get('role')
                             if action!='confirm_axis' and role not in ROLES: raise MappingError('请选择一个标准按键或摇杆轴')
-                            self._error=None
+                            self._error=None; self._conn_error=False
                             if action=='learn':
                                 raw=self._state.get('raw') or {}
                                 if any(raw.get('buttons',{}).values()): raise MappingError('请先松开所有按键，再点击目标键学习')
@@ -282,7 +298,11 @@ class PadMapping:
                         if action!='learn': self._preview()
                 return self.snapshot(conn)
             except MappingError as error:
-                with self._lk: self._error=str(error)
+                with self._lk:
+                    self._error=str(error)
+                    is_conn=isinstance(error,MappingUnavailable) or action=='status'
+                    if is_conn: self._available=False
+                    self._conn_error=is_conn
                 raise
             finally:
                 if action=='begin':

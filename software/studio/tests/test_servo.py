@@ -359,9 +359,6 @@ class RobotdProbeTest(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class DirectionsLoadTest(unittest.TestCase):
     def test_saved_directions_with_int_keys_do_not_crash_startup(self):
         """10-19 二号鸭：舵机页存过方向（servo-directions.json）以后，Studio 重启崩在 dict(DEFAULT, **{30: 1})。"""
@@ -376,4 +373,63 @@ class DirectionsLoadTest(unittest.TestCase):
             s = ServoSession(Log(Path(d) / "logs", echo=False, background=False), sim=True, directions=dirs, state_dir=d)
             self.assertEqual(s.directions[30], 1)
             self.assertEqual(s.directions[20], DEFAULT_DIRECTIONS[20])
+
+
+class _RawReplySerial:
+    timeout = 0.02
+
+    def __init__(self, payload):
+        self.payload = bytes(payload)
+        self.buf = bytearray()
+
+    def reset_input_buffer(self):
+        self.buf.clear()
+
+    def write(self, data):
+        self.buf.extend(self.payload)
+        return len(data)
+
+    def read(self, size=1):
+        out = bytes(self.buf[:size])
+        del self.buf[:size]
+        return out
+
+
+class FeetechFrameLengthTest(unittest.TestCase):
+    """11-30 duck-4981：串口毛刺拼出 length < 2 伪帧时不得抛 IndexError 或吞掉后续合法帧头。"""
+
+    @staticmethod
+    def _reply(sid, data=b"", error=0):
+        body = bytes([sid, len(data) + 2, error]) + data
+        return b"\xff\xff" + body + bytes([~sum(body) & 0xFF])
+
+    def test_short_length_raises_bus_error_and_recovers_next_sync_reply(self):
+        from studio.bus.feetech import BusError, BusTimeout, FeetechBus
+
+        for bad in (b"\xff\xff\x17\x00", b"\xff\xff\x17\x01", b"\xff\xff\x18\x01\x73"):
+            with self.subTest(bad=bad.hex()):
+                bus = FeetechBus(None, ser=_RawReplySerial(bad + self._reply(24, b"\x24\x08")))
+                self.assertEqual(bus.sync_read([23, 24], 56, 2), {23: None, 24: (0, b"\x24\x08")})
+                self.assertEqual(bus.stats["bad_length"], 1)
+                self.assertEqual(bus.stats["rx_ok"], 1)
+
+        # 单颗读取收到 length=0/1 抛 BusError（非 IndexError），最小合法帧 length=2 正常通过
+        for bad in (b"\xff\xff\x18\x00", b"\xff\xff\x18\x01\x73"):
+            bus = FeetechBus(None, ser=_RawReplySerial(bad))
+            with self.assertRaises(BusError):
+                bus.read(24, 56, 2)
+            self.assertEqual(bus.stats["bad_length"], 1)
+
+        ping_bus = FeetechBus(None, ser=_RawReplySerial(self._reply(24, b"", error=0)))
+        self.assertEqual(ping_bus.ping(24), 0)
+        self.assertEqual(ping_bus.stats["rx_ok"], 1)
+
+        trunc_bus = FeetechBus(None, ser=_RawReplySerial(b"\xff\xff\x18\x04\x00\x24"))
+        with self.assertRaises(BusTimeout):
+            trunc_bus.read(24, 56, 2)
+        self.assertEqual(trunc_bus.stats["timeout"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
 
