@@ -4508,30 +4508,62 @@ class VelocityCommandCommandOnly(UniformVelocityCommand):
 
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
-        # Turn-in-place practice: for a fraction of envs, zero the linear velocity
-        # and force a meaningful (away-from-zero) yaw command. Independent uniform
-        # sampling almost never produces "lin≈0, |ang| large" (~2% of samples), so
-        # spinning on the spot was effectively untrained → slow/unstable real-robot
-        # turning. Mirrors the base rel_forward_envs mechanism.
-        p = getattr(self.cfg, "rel_turn_in_place_envs", 0.0)
-        if p <= 0.0:
+        # 互斥分桶采样：
+        # 1) 原地旋转桶（rel_turn_in_place_envs）：lin=0, |ang| ∈ [0.4·max, max]
+        # 2) 纯直行桶（rel_straight_envs）：vy=0, wz=0, |vx| ≥ straight_min_speed
+        #    仅在非站立环境中抽取，不稀释 standing_envs 课程比例，也不与原地转重叠。
+        p_turn = getattr(self.cfg, "rel_turn_in_place_envs", 0.0)
+        p_straight = getattr(self.cfg, "rel_straight_envs", 0.0)
+        if p_turn + p_straight > 1.0 + 1e-6:
+            raise ValueError(
+                f"rel_turn_in_place_envs ({p_turn}) + rel_straight_envs ({p_straight}) 不能超过 1.0"
+            )
+        if p_turn <= 0.0 and p_straight <= 0.0:
             return
-        r = torch.empty(len(env_ids), device=self.device)
-        turn_ids = env_ids[r.uniform_(0.0, 1.0) < p]
-        if len(turn_ids) == 0:
-            return
-        self.vel_command_b[turn_ids, 0] = 0.0
-        self.vel_command_b[turn_ids, 1] = 0.0
-        lo, hi = self.cfg.ranges.ang_vel_z
-        maxr = max(abs(lo), abs(hi))
-        rr = torch.empty(len(turn_ids), device=self.device)
-        sign = torch.where(rr.uniform_(0.0, 1.0) < 0.5, -1.0, 1.0)
-        mag = torch.empty(len(turn_ids), device=self.device).uniform_(0.4 * maxr, maxr)
-        self.vel_command_b[turn_ids, 2] = sign * mag
-        # These envs must actually turn — un-mark them as standing (which would
-        # zero the command) and refresh the world-frame reference copy.
-        self.is_standing_env[turn_ids] = False
-        self.vel_command_w[turn_ids] = self.vel_command_b[turn_ids]
+
+        r = torch.empty(len(env_ids), device=self.device).uniform_(0.0, 1.0)
+
+        if p_turn > 0.0:
+            turn_ids = env_ids[r < p_turn]
+            if len(turn_ids) > 0:
+                self.vel_command_b[turn_ids, 0] = 0.0
+                self.vel_command_b[turn_ids, 1] = 0.0
+                lo, hi = self.cfg.ranges.ang_vel_z
+                maxr = max(abs(lo), abs(hi))
+                rr = torch.empty(len(turn_ids), device=self.device)
+                sign = torch.where(rr.uniform_(0.0, 1.0) < 0.5, -1.0, 1.0)
+                mag = torch.empty(len(turn_ids), device=self.device).uniform_(0.4 * maxr, maxr)
+                self.vel_command_b[turn_ids, 2] = sign * mag
+                # These envs must actually turn — un-mark them as standing (which would
+                # zero the command) and refresh the world-frame reference copy.
+                self.is_standing_env[turn_ids] = False
+                self.vel_command_w[turn_ids] = self.vel_command_b[turn_ids]
+
+        if p_straight > 0.0:
+            straight_mask = (r >= p_turn) & (r < p_turn + p_straight) & (~self.is_standing_env[env_ids])
+            straight_ids = env_ids[straight_mask]
+            if len(straight_ids) > 0:
+                lo_x, hi_x = self.cfg.ranges.lin_vel_x
+                min_spd = max(0.0, float(getattr(self.cfg, "straight_min_speed", 0.10)))
+                fwd_prob = float(getattr(self.cfg, "straight_forward_prob", 0.8))
+                can_fwd = hi_x > 1e-6
+                can_bwd = lo_x < -1e-6
+                if can_fwd and can_bwd:
+                    go_fwd = torch.empty(len(straight_ids), device=self.device).uniform_(0.0, 1.0) < fwd_prob
+                elif can_fwd:
+                    go_fwd = torch.ones(len(straight_ids), dtype=torch.bool, device=self.device)
+                else:
+                    go_fwd = torch.zeros(len(straight_ids), dtype=torch.bool, device=self.device)
+
+                fwd_lo = min(min_spd, hi_x) if can_fwd else hi_x
+                bwd_hi = max(-min_spd, lo_x) if can_bwd else lo_x
+                fwd_vel = torch.empty(len(straight_ids), device=self.device).uniform_(fwd_lo, hi_x)
+                bwd_vel = torch.empty(len(straight_ids), device=self.device).uniform_(lo_x, bwd_hi)
+                self.vel_command_b[straight_ids, 0] = torch.where(go_fwd, fwd_vel, bwd_vel)
+                self.vel_command_b[straight_ids, 1] = 0.0
+                self.vel_command_b[straight_ids, 2] = 0.0
+                self.is_standing_env[straight_ids] = False
+                self.vel_command_w[straight_ids] = self.vel_command_b[straight_ids]
 
     def _debug_vis_impl(self, visualizer: "DebugVisualizer") -> None:
         batch = visualizer.env_idx
@@ -4569,6 +4601,12 @@ class VelocityCommandCommandOnlyCfg(UniformVelocityCommandCfg):
     # Fraction of envs commanded to turn in place (lin=0, |ang| forced to
     # [0.4·max, max]) each resample. 0 = disabled (base uniform sampling only).
     rel_turn_in_place_envs: float = 0.0
+    # 纯直行采样桶比例（vy=0, wz=0, |vx| ≥ straight_min_speed）；默认 0 保持原任务不变
+    rel_straight_envs: float = 0.0
+    # 纯直行桶内前向行走的占比（剩余比例用于纯后退直线）
+    straight_forward_prob: float = 0.8
+    # 纯直行最小目标线速度（m/s）
+    straight_min_speed: float = 0.10
 
     def build(self, env: ManagerBasedRlEnv) -> "VelocityCommandCommandOnly":
         return VelocityCommandCommandOnly(self, env)
@@ -7424,3 +7462,55 @@ def balance_nonfoot_contact(env):
     if found is None:
         raise ValueError("Balance requires the non-foot ground contact sensor")
     return (found.reshape(env.num_envs, -1) > 0).any(dim=1)
+
+
+def _is_straight_command(
+    env: ManagerBasedRlEnv,
+    command_name: str,
+    min_lin_x: float,
+    max_lat_cmd: float,
+    max_ang_cmd: float,
+) -> torch.Tensor:
+    """判断当前速度指令是否为纯直行（有明显前后速，且侧移与偏航指令接近零）。"""
+    cmd = env.command_manager.get_command(command_name)
+    return (
+        (cmd[:, 0].abs() > min_lin_x)
+        & (cmd[:, 1].abs() < max_lat_cmd)
+        & (cmd[:, 2].abs() < max_ang_cmd)
+    )
+
+
+def straight_yaw_fine_reward(
+    env: ManagerBasedRlEnv,
+    command_name: str = "twist",
+    std: float = 0.15,
+    min_lin_x: float = 0.05,
+    max_lat_cmd: float = 0.02,
+    max_ang_cmd: float = 0.02,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """直行精细偏航正向奖励：仅在纯直行指令时对低偏航角速度给细核高斯红利。
+
+    相比默认 track_angular_velocity（std≈0.707），std=0.15 rad/s 对慢偏航敏感度提高约 15 倍；
+    同时采用正向有界奖励（[0, 1]），避免前期步态不稳时诱发“站着不动或早摔少扣分”。
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    mask = _is_straight_command(env, command_name, min_lin_x, max_lat_cmd, max_ang_cmd)
+    wz = asset.data.root_link_ang_vel_b[:, 2]
+    return mask.float() * torch.exp(-((wz / std) ** 2))
+
+
+def straight_lat_vel_l2_cost(
+    env: ManagerBasedRlEnv,
+    command_name: str = "twist",
+    min_lin_x: float = 0.05,
+    max_lat_cmd: float = 0.02,
+    max_ang_cmd: float = 0.02,
+    max_cost: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """直行侧向漂移代价（返回正值，配合负权重使用）：仅在纯直行指令时惩罚体坐标系侧滑 vy²。"""
+    asset: Entity = env.scene[asset_cfg.name]
+    mask = _is_straight_command(env, command_name, min_lin_x, max_lat_cmd, max_ang_cmd)
+    vy = asset.data.root_link_lin_vel_b[:, 1]
+    return mask.float() * vy.square().clamp(max=max_cost)

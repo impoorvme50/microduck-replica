@@ -69,8 +69,12 @@ from .microduck_roulade_env_cfg import (
 )
 from .backlash import make_backlash_variant
 from .microduck_hd1910_env_cfg import (
+    MicroduckHD1910Duck4981StraightRlCfg,
     MicroduckHD1910RlCfg,
+    MicroduckHD1910StraightRlCfg,
+    make_microduck_hd1910_duck4981_straight_env_cfg,
     make_microduck_hd1910_velocity_env_cfg,
+    make_microduck_hd1910_velocity_straight_env_cfg,
 )
 from .microduck_balance_env_cfg import (
     MicroduckBalanceRlCfg,
@@ -92,6 +96,20 @@ for _terrain, _rough in (("Flat", False), ("Rough", True)):
         env_cfg=make_microduck_hd1910_velocity_env_cfg(rough=_rough),
         play_env_cfg=make_microduck_hd1910_velocity_env_cfg(play=True, rough=_rough),
         rl_cfg=MicroduckHD1910RlCfg,
+        runner_cls=MicroduckOnPolicyRunner,
+    )
+    register_mjlab_task(
+        task_id=f"Mjlab-VelocityStraight-{_terrain}-MicroDuck-HD1910",
+        env_cfg=make_microduck_hd1910_velocity_straight_env_cfg(rough=_rough),
+        play_env_cfg=make_microduck_hd1910_velocity_straight_env_cfg(play=True, rough=_rough),
+        rl_cfg=MicroduckHD1910StraightRlCfg,
+        runner_cls=MicroduckOnPolicyRunner,
+    )
+    register_mjlab_task(
+        task_id=f"Mjlab-VelocityStraight-{_terrain}-MicroDuck-HD1910-Duck4981",
+        env_cfg=make_microduck_hd1910_duck4981_straight_env_cfg(rough=_rough),
+        play_env_cfg=make_microduck_hd1910_duck4981_straight_env_cfg(play=True, rough=_rough),
+        rl_cfg=MicroduckHD1910Duck4981StraightRlCfg,
         runner_cls=MicroduckOnPolicyRunner,
     )
 

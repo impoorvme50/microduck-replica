@@ -1,0 +1,207 @@
+{
+ "schema": "microduck-studio-duck-profile/v1",
+ "exported_at": "2026-12-03 14:49:58 +0800",
+ "note": "Microduck Studio 导出的鸭子档案（给训练用）。读不到的写 null；重量是人填的。",
+ "duck": {
+  "label": "duck-4981",
+  "name_on_duck": "duck-4981",
+  "build": "replica-imu-verify-control.48"
+ },
+ "body": {
+  "total_g": 807.1,
+  "trunk_g": 331.7,
+  "head_g": 224.0,
+  "leg_left_g": 127.3,
+  "leg_right_g": 124.1,
+  "foot": null,
+  "note": null,
+  "at": "2026-12-03 14:49:35",
+  "by": "电脑 192.168.110.6"
+ },
+ "imu": {
+  "chip": "bus",
+  "mount_quat_wxyz": [
+   0.7164481752578229,
+   -0.0043422560015626156,
+   0.6976033872510414,
+   -0.005715862002056925
+  ],
+  "verified": true
+ },
+ "joints": [
+  {
+   "name": "left_hip_yaw",
+   "id": 20,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -0.4363323129985824,
+   "max_rad": 0.5235987755982988,
+   "calibrated": true
+  },
+  {
+   "name": "left_hip_roll",
+   "id": 21,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -0.3839724354387525,
+   "max_rad": 0.3839724354387525,
+   "calibrated": true
+  },
+  {
+   "name": "left_hip_pitch",
+   "id": 22,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -1.5707963267948966,
+   "max_rad": 1.5707963267948966,
+   "calibrated": true
+  },
+  {
+   "name": "left_knee",
+   "id": 23,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -1.5707963267948966,
+   "max_rad": 1.5707963267948966,
+   "calibrated": true
+  },
+  {
+   "name": "left_ankle",
+   "id": 24,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -1.2217304763960306,
+   "max_rad": 1.2217304763960306,
+   "calibrated": true
+  },
+  {
+   "name": "neck_pitch",
+   "id": 30,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -1.5707963267948966,
+   "max_rad": 1.2217304763960306,
+   "calibrated": true
+  },
+  {
+   "name": "head_pitch",
+   "id": 31,
+   "zero_raw": 2048,
+   "direction": 1,
+   "min_rad": -1.5707963267948966,
+   "max_rad": 1.5707963267948966,
+   "calibrated": true
+  },
+  {
+   "name": "head_yaw",
+   "id": 32,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -2.9670597283903604,
+   "max_rad": 2.9670597283903604,
+   "calibrated": true
+  },
+  {
+   "name": "head_roll",
+   "id": 33,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -0.3490658503988659,
+   "max_rad": 0.3490658503988659,
+   "calibrated": true
+  },
+  {
+   "name": "mouth",
+   "id": 34,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -0.08726646259971647,
+   "max_rad": 0.5235987755982988,
+   "calibrated": true
+  },
+  {
+   "name": "right_hip_yaw",
+   "id": 10,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -0.5235987755982988,
+   "max_rad": 0.4363323129985824,
+   "calibrated": true
+  },
+  {
+   "name": "right_hip_roll",
+   "id": 11,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -0.3839724354387525,
+   "max_rad": 0.3839724354387525,
+   "calibrated": true
+  },
+  {
+   "name": "right_hip_pitch",
+   "id": 12,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -1.5707963267948966,
+   "max_rad": 1.5707963267948966,
+   "calibrated": true
+  },
+  {
+   "name": "right_knee",
+   "id": 13,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -1.5707963267948966,
+   "max_rad": 1.5707963267948966,
+   "calibrated": true
+  },
+  {
+   "name": "right_ankle",
+   "id": 14,
+   "zero_raw": 2048,
+   "direction": -1,
+   "min_rad": -1.2217304763960306,
+   "max_rad": 1.2217304763960306,
+   "calibrated": true
+  }
+ ],
+ "servo": {
+  "effective": {
+   "kp": 5,
+   "kd": 0,
+   "torque_limit": 1000
+  },
+  "source": "没有参数文件：V167 原版（P 用走路合同的）",
+  "file": null,
+  "registers_before_arm": null
+ },
+ "walk_model": {
+  "id": "1cbf8730eadd75a5704332c9f3c10f60",
+  "name": "行走＋倒地联合 9600 轮",
+  "task": "Mjlab-VelStand-Rough-Backlash-MicroDuck",
+  "checkpoint": 9599,
+  "rounds": 9600,
+  "commit": "8d0db74916a4f833d1d9b95d6a1d7f4d13b9d5ec",
+  "sha256": "1cbf8730eadd75a5704332c9f3c10f60bfa9412135b907831c9dbd731ce1795f",
+  "execution_loaded": {
+   "action_scale": 1.0,
+   "head_lowpass": 0.5,
+   "legs_lowpass": 0.7
+  },
+  "execution_file": {
+   "action_scale": 1.0,
+   "head_lowpass": 0.5,
+   "legs_lowpass": 0.7
+  }
+ },
+ "policy_global": {
+  "action_scale": 0.7,
+  "head_lowpass": 0.5,
+  "legs_lowpass": 0.7
+ },
+ "voltage": {
+  "adapt": true,
+  "nominal_v": 7.4,
+  "mult": 0.9144338368487566
+ }
+}
